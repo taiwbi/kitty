@@ -917,9 +917,12 @@ prepare_to_render_os_window(
     bool needs_render = os_window->needs_render;
     os_window->needs_render = false;
     bool was_previously_rendered_with_layers = os_window->needs_layers;
+    // GtkGLArea attaches a GL_LINEAR FBO where GL_FRAMEBUFFER_SRGB is a no-op, so
+    // non-sRGB GTK framebuffers must render via layers for shader linear->sRGB conversion.
     os_window->needs_layers =
-        (!global_state.supports_framebuffer_srgb || effective_os_window_alpha(os_window) < 1.f || os_window->live_resize.in_progress ||
-         (background_image_for_os_window(os_window) != NULL) || os_window->shader_anim.has_active_shaders);
+        (!global_state.supports_framebuffer_srgb || (os_window->gtk_window && !os_window->gtk_framebuffer_is_srgb) ||
+         effective_os_window_alpha(os_window) < 1.f || os_window->live_resize.in_progress || (background_image_for_os_window(os_window) != NULL) ||
+         os_window->shader_anim.has_active_shaders);
     if (TD.screen && os_window->num_tabs && !os_window->has_too_few_tabs) {
         if (!os_window->tab_bar_data_updated) {
             call_boss(update_tab_bar_data, "K", os_window->id);

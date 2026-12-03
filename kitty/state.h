@@ -585,7 +585,7 @@ typedef struct OSWindow {
     PyObject *gtk_window;
     unsigned int gtk_framebuffer_id;
     int gtk_scale;
-    bool gtk_window_mapped, gtk_pointer_hidden;
+    bool gtk_window_mapped, gtk_pointer_hidden, gtk_framebuffer_is_srgb;
     id_type id;
     monotonic_t created_at;
     struct {

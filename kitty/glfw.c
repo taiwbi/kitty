@@ -1202,6 +1202,14 @@ gtk_render_os_window(PyObject UNUSED *self, PyObject *args) {
     GLint output_fbo = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &output_fbo);
     osw->gtk_framebuffer_id = (unsigned)MAX(0, output_fbo);
+    GLint color_encoding = GL_LINEAR;
+    if (output_fbo > 0) {
+        GLint obj_type = GL_NONE;
+        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &obj_type);
+        if (obj_type != GL_NONE)
+            glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &color_encoding);
+    }
+    osw->gtk_framebuffer_is_srgb = color_encoding == GL_SRGB;
     set_framebuffer_to_use_for_output(osw->gtk_framebuffer_id);
     // GtkGLArea can allocate a fresh backing buffer for each render signal.
     // Its contents are not preserved when kitty's terminal state is unchanged.

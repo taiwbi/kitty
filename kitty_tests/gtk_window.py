@@ -376,3 +376,63 @@ assert len(fired) == 1
         self.assertIsNone(backend.GLib.MainContext.default().find_source_by_id(source))
         window._sync_scrollbar.assert_not_called()
         window.window.close.assert_called_once_with()
+
+    def test_gtk_opaque_background_srgb(self):
+        from kitty.constants import is_macos, kitty_exe
+        from kitty.fast_data_types import gtk_backend_available
+
+        wayland_display = os.environ.get('WAYLAND_DISPLAY', '')
+        desktops = {x.strip().upper() for x in os.environ.get('XDG_CURRENT_DESKTOP', '').split(':')}
+        if is_macos or not gtk_backend_available() or not wayland_display or not any('GNOME' in x for x in desktops):
+            self.skipTest('GTK backend and GNOME Wayland session are required')
+        env = os.environ.copy()
+        if not os.path.isabs(wayland_display):
+            candidate = os.path.join(env.get('XDG_RUNTIME_DIR', ''), wayland_display)
+            if not os.path.exists(candidate):
+                fallback = f'/run/user/{os.getuid()}/{wayland_display}'
+                if os.path.exists(fallback):
+                    env['WAYLAND_DISPLAY'] = fallback
+                else:
+                    self.skipTest('Wayland display socket is unreachable')
+        elif not os.path.exists(wayland_display):
+            self.skipTest('Wayland display socket is unreachable')
+        code = r"""
+import sys
+import warnings
+warnings.filterwarnings('ignore', message=r'.*Gtk\..*is deprecated', category=DeprecationWarning)
+warnings.filterwarnings('ignore', message=r"'asyncio\..*' is deprecated", category=DeprecationWarning)
+sys.kitty_run_data.pop('cli_flags', None)
+from kitty.boss import Boss
+Boss._orig_start = Boss.start
+def hooked_start(self, *a, **kw):
+    from kitty.boss import Boss
+    from kitty.fast_data_types import add_timer, request_callback_with_thumbnail, current_os_window
+    Boss._orig_start(self, *a, **kw)
+    def req(_tid):
+        request_callback_with_thumbnail('_test_thumb', current_os_window(), 0, False, 1.0, 300, True)
+    def on_thumb(self_boss, os_wid, wid, pixels, w, h):
+        mid = ((h // 2) * w + (w // 2)) * 4
+        print(f'PIXELS {tuple(pixels[0:4])!r} {tuple(pixels[mid:mid+4])!r}', flush=True)
+        self_boss.quit()
+    Boss._test_thumb = on_thumb
+    add_timer(req, 0.5, False)
+    add_timer(lambda tid: (print('TIMEOUT', flush=True), self.quit()), 5.0, False)
+Boss.start = hooked_start
+from kitty.main import main
+sys.argv = [
+    'kitty', '--config=NONE', '-o', 'confirm_os_window_close=0',
+    '-o', 'background=#3b82f6', '-o', 'background_opacity=1',
+    '-o', 'linux_use_gtk_window=yes', '--hold', 'true',
+]
+main()
+"""
+        result = subprocess.run([kitty_exe(), '+runpy', code], capture_output=True, text=True, env=env, timeout=15)
+        self.ae(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines() if line.startswith('PIXELS ')]
+        self.ae(len(lines), 1, f'stdout={result.stdout!r} stderr={result.stderr!r}')
+        import ast
+        corner, center = ast.literal_eval('(' + lines[0][7:].replace(') (', '), (') + ')')
+        for px in (corner, center):
+            self.ae(px[3], 255, px)
+            for actual, expected in zip(px[:3], (59, 130, 246)):
+                self.assertLessEqual(abs(actual - expected), 2, px)
