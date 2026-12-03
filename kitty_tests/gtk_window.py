@@ -431,6 +431,7 @@ main()
         lines = [line for line in result.stdout.splitlines() if line.startswith('PIXELS ')]
         self.ae(len(lines), 1, f'stdout={result.stdout!r} stderr={result.stderr!r}')
         import ast
+
         corner, center = ast.literal_eval('(' + lines[0][7:].replace(') (', '), (') + ')')
         for px in (corner, center):
             self.ae(px[3], 255, px)
