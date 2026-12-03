@@ -1464,7 +1464,9 @@ render_group(
     }
     const unsigned int horizontal_padding = font->italic && !is_only_filled_boxes && scale == 1.f && !rendering_in_smaller_area ? fg->sprite_padding : 0;
     const unsigned int render_canvas_width = canvas_width + 2 * horizontal_padding;
-    pixel *scratch = fg->canvas.buf + render_canvas_width * unscaled_metrics.cell_height;
+    // The scratch area must start after the last row that is copied back into the canvas from it, otherwise
+    // the copy will overwrite not yet copied rows of the scratch area.
+    pixel *scratch = fg->canvas.buf + render_canvas_width * MAX(unscaled_metrics.cell_height, scaled_metrics.cell_height);
     bool was_colored = !is_only_filled_boxes && has_emoji_presentation(cpu_cells, global_glyph_render_scratch.lc);
     GlyphRenderInfo ri = {0};
     pixel *canvas = rendering_in_smaller_area && canvas_width != scaled_canvas_width ? scratch : fg->canvas.buf;
