@@ -4336,7 +4336,7 @@ color_to_id(color_type c) {
 // Scan the line and create cell images in place of unicode placeholders
 // reserved for image placement.
 static void
-screen_render_line_graphics(Screen *self, Line *line, int32_t row) {
+screen_render_line_graphics(Screen *self, Line *line, int32_t row, bool is_history, index_type lnum) {
     // If there are no image placeholders now, no need to rescan the line.
     if (!line->attrs.has_image_placeholders) return;
     // Remove existing images.
@@ -4413,6 +4413,10 @@ screen_render_line_graphics(Screen *self, Line *line, int32_t row) {
         grman_put_cell_image(
             self->grman, row, i - run_length, img_id, prev_placement_id, prev_img_col - run_length, prev_img_row - 1, run_length, 1, self->cell_size);
     }
+    if (!line->attrs.has_image_placeholders) {
+        if (is_history) historybuf_set_line_has_image_placeholders(self->historybuf, lnum, false);
+        else linebuf_set_line_has_image_placeholders(self->linebuf, lnum, false);
+    }
 }
 
 // This functions is similar to screen_update_cell_data, but it only updates
@@ -4432,7 +4436,7 @@ screen_update_only_line_graphics_data(Screen *self) {
         bool is_history = false;
         Line *linep = render_line_for_virtual_y(self, virtual_y, &line, &lnum, &is_history);
         if (linep) {
-            screen_render_line_graphics(self, linep, virtual_y - (int)self->scrolled_by);
+            screen_render_line_graphics(self, linep, virtual_y - (int)self->scrolled_by, is_history, lnum);
             if (linep->attrs.has_dirty_text) {
                 if (is_history) historybuf_mark_line_clean(self->historybuf, lnum);
                 else linebuf_mark_line_clean(self->linebuf, lnum);
@@ -4451,9 +4455,9 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
             const index_type row_offset = self->paused_rendering.pixel_scroll;
             for (index_type y = 0; y < linebuf->ynum; y++) {
                 linebuf_init_line(linebuf, y);
+                // The extra leading row is never the cursor row
+                const index_type lnum = y < row_offset ? self->lines : y - row_offset;
                 if (linebuf->line->attrs.has_dirty_text) {
-                    // The extra leading row is never the cursor row
-                    const index_type lnum = y < row_offset ? self->lines : y - row_offset;
                     render_line(fonts_data, linebuf->line, lnum, &self->paused_rendering.cursor, self->disable_ligatures, self->lc);
                     // Cell images are not rendered here: this would modify the live grman using snapshot row numbers
                     if (linebuf->line->attrs.has_dirty_text && screen_has_marker(self)) mark_text_in_line(self->marker, linebuf->line, &self->as_ansi_buf);
@@ -4465,7 +4469,7 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
                     address,
                     fonts_data,
                     self->disable_ligatures,
-                    y == self->paused_rendering.cursor.y ? (int)self->paused_rendering.cursor.x : -1);
+                    lnum == self->paused_rendering.cursor.y ? (int)self->paused_rendering.cursor.x : -1);
             }
         }
         return;
@@ -4491,7 +4495,7 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
         if (is_history) {
             // we render line graphics even if the line is not dirty as graphics commands received after
             // the unicode placeholder was first scanned can alter it.
-            screen_render_line_graphics(self, linep, virtual_y - (int)self->scrolled_by);
+            screen_render_line_graphics(self, linep, virtual_y - (int)self->scrolled_by, true, lnum);
             if (force_history_render || linep->attrs.has_dirty_text) {
                 render_line(fonts_data, linep, lnum, self->cursor, self->disable_ligatures, self->lc);
                 if (screen_has_marker(self)) mark_text_in_line(self->marker, linep, &self->as_ansi_buf);
@@ -4500,7 +4504,7 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
         } else {
             if (linep->attrs.has_dirty_text || (cursor_has_moved && (self->cursor->y == lnum || self->last_rendered.cursor.y == lnum))) {
                 render_line(fonts_data, linep, lnum, self->cursor, self->disable_ligatures, self->lc);
-                screen_render_line_graphics(self, linep, virtual_y - (int)self->scrolled_by);
+                screen_render_line_graphics(self, linep, virtual_y - (int)self->scrolled_by, false, lnum);
                 if (linep->attrs.has_dirty_text && screen_has_marker(self)) mark_text_in_line(self->marker, linep, &self->as_ansi_buf);
                 if (is_overlay_active && lnum == self->overlay_line.ynum) render_overlay_line(self, linep, fonts_data);
                 linebuf_mark_line_clean(self->linebuf, lnum);
@@ -4836,7 +4840,7 @@ screen_apply_selection(Screen *self, void *address_, size_t size) {
                         .text_cache = self->text_cache};
                     line = &overlay_line;
                 } else if (self->paused_rendering.expires_at) {
-                    if (r < self->lines) {
+                    if (r < self->paused_rendering.linebuf->ynum) {
                         linebuf_init_line(self->paused_rendering.linebuf, r);
                         line = self->paused_rendering.linebuf->line;
                     }
@@ -6144,10 +6148,15 @@ screen_visual_cursor_x(Screen *self, index_type x, index_type y) {
             .xnum = self->columns, .cpu_cells = self->overlay_line.cpu_cells, .gpu_cells = self->overlay_line.gpu_cells, .text_cache = self->text_cache};
         return bidi_logical_to_visual_x(&overlay, x);
     }
-    LineBuf *linebuf = self->paused_rendering.expires_at ? self->paused_rendering.linebuf : self->linebuf;
-    if (!linebuf) return MIN(x, self->columns);
-    linebuf_init_line(linebuf, y);
-    return bidi_logical_to_visual_x(linebuf->line, x);
+    if (self->paused_rendering.expires_at) {
+        const index_type line_y = y + self->paused_rendering.pixel_scroll;
+        if (!self->paused_rendering.linebuf || line_y >= self->paused_rendering.linebuf->ynum) return MIN(x, self->columns);
+        linebuf_init_line(self->paused_rendering.linebuf, line_y);
+        return bidi_logical_to_visual_x(self->paused_rendering.linebuf->line, x);
+    }
+    if (!self->linebuf) return MIN(x, self->columns);
+    linebuf_init_line(self->linebuf, y);
+    return bidi_logical_to_visual_x(self->linebuf->line, x);
 }
 
 static PyObject *

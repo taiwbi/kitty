@@ -240,3 +240,34 @@ class BidiRendering(FontBaseTest):
         for x, width, visual_x, first, count, level, script in cells:
             if text[first : first + count] in ('\uf013', '😀'):
                 self.ae([cell[0] for cell in rendered[visual_x : visual_x + width]], [line.sprite_at(i) for i in range(x, x + width)])
+
+    def test_bidi_after_overwriting_image_placeholder(self):
+        self.set_options({'bidi_rendering': True, 'pixel_scroll': False})
+        screen = Screen(None, 4, 40)
+        # Draw a unicode image placeholder on row 2, then overwrite it with
+        # Neovim-shaped Persian text without clearing line attributes.
+        parse_bytes(screen, '\x1b[?1049h\x1b[3;1H\U0010eeee'.encode())
+        test_render_screen(screen)
+        self.assertIsNone(test_bidi_layout(screen.line(2)))
+
+        parse_bytes(screen, '\x1b[3;1H\x1b[31mﺱﻼﻣ ﺪﻨﯾﺍ\x1b[0m   '.encode())
+        self.assertIsNotNone(test_bidi_layout(screen.line(2)))
+        first = test_render_screen(screen)[2]
+        logical = [screen.line(2).sprite_at(x) for x in range(screen.columns)]
+        self.assertNotEqual([cell[0] for cell in first], logical)
+
+        # Updating a different row leaves row 2 clean; it must stay in visual
+        # order rather than flipping back to logical presentation forms.
+        parse_bytes(screen, '\x1b[2;1Hstatus'.encode())
+        second = test_render_screen(screen)[2]
+        self.ae(second, first)
+        self.assertIsNotNone(test_bidi_layout(screen.line(2)))
+
+        # Paused rendering must also preserve visual order on that row.
+        self.assertTrue(screen.pause_rendering(True, 5000))
+        self.ae(test_render_screen(screen)[2], first)
+        screen.pause_rendering(False)
+
+        # Writing a new placeholder still disables bidi on that row.
+        parse_bytes(screen, '\x1b[3;20H\U0010eeee'.encode())
+        self.assertIsNone(test_bidi_layout(screen.line(2)))

@@ -6,7 +6,6 @@
 bool
 line_needs_bidi(const Line *line) {
     bool needs_bidi = false;
-    if (line->attrs.has_image_placeholders) return false;
     RAII_ListOfChars(lc);
     for (index_type x = 0; x < line->xnum; x++) {
         const CPUCell *cell = line->cpu_cells + x;
