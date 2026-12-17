@@ -1844,7 +1844,7 @@ def compile_python(base_path: str) -> None:
         base_path,
         rx=exclude,
         force=True,
-        optimize=(0, 1, 2),  # type: ignore
+        optimize=(0, 1, 2),
         quiet=1,
         workers=0,
         invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,

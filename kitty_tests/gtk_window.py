@@ -171,6 +171,34 @@ assert len(fired) == 1
                         self.assertNotIn('backdrop-filter', css)
                         set_blur.assert_called_with(1, window.window.__gpointer__, expected)
 
+    def test_gtk_chrome_style_queues_redraw(self):
+        # Swapping the CSS provider must explicitly queue a repaint; otherwise
+        # GTK leaves the old headerbar colours painted until an unrelated event.
+        backend = self.backend
+        with (
+            patch.object(backend, '_use_gtk_css_wayland_blur', False),
+            patch.object(backend, 'is_wayland', return_value=True),
+            patch.object(backend, 'gtk_backend_set_window_blur'),
+            patch.object(backend.Gtk, 'CssProvider') as provider,
+        ):
+            window = backend.GtkKittyWindow.__new__(backend.GtkKittyWindow)
+            window.window, window.gl_area, window.tab_chrome = Mock(), Mock(), Mock()
+            window.window.__gpointer__ = object()
+            window.os_window_id = 1
+            window.apply_chrome_style(0x112233, 1.0, 0)
+            window.tab_chrome.header_bar.queue_draw.assert_called_once_with()
+            window.window.queue_draw.assert_called_once_with()
+            window.gl_area.queue_render.assert_called_once_with()
+            # No style change -> no redundant redraw.
+            window.tab_chrome.header_bar.queue_draw.reset_mock()
+            window.window.queue_draw.reset_mock()
+            window.gl_area.queue_render.reset_mock()
+            window.apply_chrome_style(0x112233, 1.0, 0)
+            window.tab_chrome.header_bar.queue_draw.assert_not_called()
+            window.window.queue_draw.assert_not_called()
+            window.gl_area.queue_render.assert_not_called()
+            self.assertEqual(provider.return_value.load_from_data.call_count, 1)
+
     def test_gtk_blur_surface_lifecycle(self):
         backend = self.backend
         window = backend.GtkKittyWindow.__new__(backend.GtkKittyWindow)

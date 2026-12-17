@@ -967,6 +967,14 @@ class GtkKittyWindow:
         self._background_css.load_from_data(css.encode())
         for widget in (self.window, self.gl_area, self.tab_chrome.header_bar):
             widget.get_style_context().add_provider(self._background_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # Swapping CSS providers updates state, but GTK does not repaint the
+        # headerbar on its own afterwards; without an explicit redraw the old
+        # titlebar colours stay painted until some unrelated event (e.g. a tab
+        # switch) forces a frame. Queue redraws for the chrome and the GL area
+        # so theme/colour changes appear immediately.
+        self.tab_chrome.header_bar.queue_draw()
+        self.window.queue_draw()
+        self.gl_area.queue_render()
 
     def bind(self, os_window_id: int) -> None:
         self.os_window_id = os_window_id
