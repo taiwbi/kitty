@@ -314,8 +314,18 @@ on_key_input(const GLFWkeyevent *ev) {
         case GLFW_IME_COMMIT_TEXT:
             if (*text) {
                 screen_scroll_to_bottom(screen);
-                schedule_write_to_child(w->id, 1, text, strlen(text));
-                debug("committed pre-edit text: %s sent to child as text.\n", text);
+                // Clients using the kitty keyboard protocol expect key events, not
+                // bare runes. Encode the committed text as synthetic key presses
+                // when keyboard flags demand it; fall back to raw text otherwise.
+                char encoded[KEY_BUFFER_SIZE * 4];
+                int n = encode_ime_commit_text(text, screen->modes.mDECCKM, screen_current_key_encoding_flags(screen), encoded, sizeof(encoded));
+                if (n > 0) {
+                    schedule_write_to_child(w->id, 1, encoded, (size_t)n);
+                    debug("committed pre-edit text: %s sent to child as key events.\n", text);
+                } else {
+                    schedule_write_to_child(w->id, 1, text, strlen(text));
+                    debug("committed pre-edit text: %s sent to child as text.\n", text);
+                }
             } else debug("committed pre-edit text: (null)\n");
             screen_update_overlay_text(screen, NULL, -1);
             return;

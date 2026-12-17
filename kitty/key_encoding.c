@@ -468,3 +468,54 @@ encode_glfw_key_event(const GLFWkeyevent *e, const bool cursor_key_mode, const u
     convert_glfw_mods(e->mods, &ev, key_encoding_flags);
     return encode_key(&ev, output);
 }
+
+// Encode committed IME text as synthetic key events, one per codepoint, so that
+// clients using the kitty keyboard protocol (disambiguate / report-text modes)
+// receive proper key events instead of bare runes. Returns the number of bytes
+// written to output, or a negative value if the text cannot be represented as
+// key events (caller should fall back to sending the raw text). Each codepoint
+// is encoded exactly like a physical key press of that character: an uppercase
+// letter becomes key=<upper>, shifted_key=<lower>, mods=SHIFT, which is the
+// shape the keyboard protocol uses for a shifted key.
+int
+encode_ime_commit_text(const char *text, const bool cursor_key_mode, const unsigned key_encoding_flags, char *output, const size_t output_size) {
+    if (!text || !*text) return -1;
+    // Only synthesize key events when the client actually asked for them.
+    // With flags==0 the raw text is both simpler and what legacy clients expect.
+    if (!key_encoding_flags) return -1;
+    size_t pos = 0;
+    UTF8State state = UTF8_ACCEPT;
+    const char *p = text;
+    // A single-codepoint text buffer for the encoder; commits can be long
+    // (pasted IME text), so build each codepoint's UTF-8 separately.
+    char cp_text[8];
+    while (*p) {
+        uint32_t codep = 0;
+        const char *start = p;
+        while (*p && decode_utf8(&state, &codep, *(const uint8_t *)p) != UTF8_ACCEPT) p++;
+        if (!*p && state != UTF8_ACCEPT) return -1; // truncated/invalid UTF-8
+        if (*p) p++;                                // consume the accepting byte
+        size_t cp_len = (size_t)(p - start);
+        if (cp_len == 0 || cp_len >= sizeof(cp_text)) return -1;
+        if (codep < 32 || codep == 127) return -1; // control chars have no key-event form here
+        memcpy(cp_text, start, cp_len);
+        cp_text[cp_len] = '\0';
+        uint32_t key = codep, shifted_key = 0;
+        int mods = 0;
+        if (codep >= 'A' && codep <= 'Z') {
+            key = codep;
+            shifted_key = codep - 'A' + 'a';
+            mods = GLFW_MOD_SHIFT;
+        }
+        GLFWkeyevent ev = {.key = key, .shifted_key = shifted_key, .text = cp_text, .action = GLFW_PRESS, .mods = mods};
+        char encoded[KEY_BUFFER_SIZE];
+        int n = encode_glfw_key_event(&ev, cursor_key_mode, key_encoding_flags, encoded);
+        if (n <= 0 || n == SEND_TEXT_TO_CHILD) return -1;
+        if (pos + (size_t)n >= output_size) return -1;
+        memcpy(output + pos, encoded, (size_t)n);
+        pos += (size_t)n;
+        state = UTF8_ACCEPT;
+    }
+    output[pos] = '\0';
+    return (int)pos;
+}
